@@ -435,6 +435,610 @@
         );
       }
 
+      async function askPei(message, sentAt) {
+        return new Promise((resolve, reject) => {
+          const callbackName =
+            `peiCallback_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+          const script = document.createElement("script");
+          const url = new URL(GAS_ENDPOINT);
+          const recentHistory = history.slice(-8);
+
+          url.searchParams.set("callback", callbackName);
+          url.searchParams.set("message", message);
+          url.searchParams.set("model", MODEL);
+          url.searchParams.set("botName", "pei");
+          url.searchParams.set("spreadsheetId", SPREADSHEET_ID);
+          url.searchParams.set("timestamp", sentAt.toISOString());
+          url.searchParams.set("timestampLocal", formatTime(sentAt));
+          url.searchParams.set("locale", "zh-TW");
+          url.searchParams.set("timeFormat", "24-hour");
+          url.searchParams.set("logToSheet", "true");
+          url.searchParams.set("history", JSON.stringify(recentHistory));
+
+          const timer = window.setTimeout(() => {
+            cleanup();
+            reject(new Error("GAS request timed out"));
+          }, 45000);
+
+          function cleanup() {
+            window.clearTimeout(timer);
+            delete window[callbackName];
+            script.remove();
+          }
+
+          window[callbackName] = (data) => {
+            cleanup();
+            if (data && data.error) {
+              reject(new Error(data.error));
+              return;
+            }
+            resolve(normalizeReply(data));
+          };
+
+          script.addEventListener("error", () => {
+            cleanup();
+            reject(new Error("GAS script failed to load"));
+          });
+
+          script.src = url.toString();
+          document.body.appendChild(script);
+        });
+      }
+
+      function resizeInput() {
+        input.style.height = "auto";
+        input.style.height = `${input.scrollHeight}px`;
+      }
+
+      function appendSpeech(text) {
+        const current = input.value.trim();
+        input.value = current ? `${current} ${text}` : text;
+        resizeInput();
+        input.focus();
+      }
+
+      function setupSpeechRecognition() {
+        const SpeechRecognition =
+          window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        if (!SpeechRecognition) {
+          voiceButton.disabled = true;
+          voiceButton.setAttribute("aria-label", "此瀏覽器不支援語音輸入");
+          return;
+        }
+
+        recognition = new SpeechRecognition();
+        recognition.lang = "zh-TW";
+        recognition.interimResults = false;
+        recognition.continuous = false;
+
+        recognition.addEventListener("result", (event) => {
+          const transcript = Array.from(event.results)
+            .map((result) => result[0].transcript)
+            .join("")
+            .trim();
+
+          if (transcript) appendSpeech(transcript);
+        });
+
+        recognition.addEventListener("end", () => {
+          isListening = false;
+          voiceButton.classList.remove("is-listening");
+          voiceButton.setAttribute("aria-label", "語音輸入");
+        });
+
+        recognition.addEventListener("error", () => {
+          isListening = false;
+          voiceButton.classList.remove("is-listening");
+          voiceButton.setAttribute("aria-label", "語音輸入");
+        });
+      }
+
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        const message = input.value.trim();
+        if (!message) return;
+
+        const sentAt = new Date();
+        addMessage("user", message, sentAt);
+        history.push({ role: "user", content: message, timestamp: sentAt.toISOString() });
+
+        input.value = "";
+        resizeInput();
+        setBusy(true);
+
+        const thinking = addMessage("pei", "我正在整理一個清楚又溫暖的回覆。");
+
+        try {
+          const reply = await askPei(message, sentAt);
+          const finalReply = reply.trim() || "我已收到訊息，但目前沒有取得回覆內容。";
+          const repliedAt = new Date();
+          thinking.querySelector(".message-meta").textContent = `pei · ${formatTime(repliedAt)}`;
+          thinking.querySelector(".bubble").textContent = finalReply;
+          history.push({
+            role: "assistant",
+            content: finalReply,
+            timestamp: repliedAt.toISOString(),
+          });
+        } catch (error) {
+          thinking.classList.add("error");
+          thinking.querySelector(".bubble").textContent =
+            "目前無法連線到服務，請稍後再試。";
+          console.error(error);
+        } finally {
+          setBusy(false);
+          input.focus();
+        }
+      });
+
+      voiceButton.addEventListener("click", () => {
+        if (!recognition) return;
+
+        if (isListening) {
+          recognition.stop();
+          return;
+        }
+
+        isListening = true;
+        voiceButton.classList.add("is-listening");
+        voiceButton.setAttribute("aria-label", "停止語音輸入");
+        recognition.start();
+      });
+
+      input.addEventListener("input", resizeInput);
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          form.requestSubmit();
+        }
+      });
+
+      setupSpeechRecognition();
+      addMessage(
+        "pei",
+        "你好，我是 pei。你可以直接輸入，也可以用語音和我說話。我會陪你整理想法、回答教育學科問題，也會在需要的時候給你穩穩的安慰。"
+      );
+    </script>
+  </body>
+</html>
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>pei</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --paper: #f7f3ec;
+        --paper-deep: #ebe3d6;
+        --panel: #fffdf8;
+        --ink: #2c2924;
+        --soft-ink: #756f66;
+        --line: #ded3c2;
+        --line-strong: #cdbda9;
+        --accent: #74644f;
+        --accent-dark: #534633;
+        --pei: #f5ead8;
+        --user: #dfe9e3;
+        --danger: #9b473b;
+        --shadow: 0 26px 72px rgba(80, 68, 52, 0.14);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        color: var(--ink);
+        background:
+          radial-gradient(circle at 12% 8%, rgba(255, 255, 255, 0.72), transparent 28%),
+          linear-gradient(135deg, #f9f6ef 0%, var(--paper) 46%, var(--paper-deep) 100%);
+        font-family: "Hiragino Sans", "Noto Sans TC", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      button,
+      textarea {
+        font: inherit;
+      }
+
+      .page {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 28px;
+      }
+
+      .chat {
+        width: min(920px, 100%);
+        height: min(840px, calc(100vh - 56px));
+        min-height: 590px;
+        display: grid;
+        grid-template-rows: auto 1fr auto;
+        overflow: hidden;
+        background: rgba(255, 253, 248, 0.92);
+        border: 1px solid rgba(222, 211, 194, 0.92);
+        border-radius: 28px;
+        box-shadow: var(--shadow);
+        backdrop-filter: blur(18px);
+      }
+
+      .topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        padding: 22px 24px;
+        border-bottom: 1px solid var(--line);
+        background: rgba(255, 253, 248, 0.78);
+      }
+
+      .identity {
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .avatar {
+        width: 54px;
+        height: 54px;
+        flex: 0 0 auto;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--line-strong);
+        border-radius: 18px;
+        background: var(--pei);
+        color: var(--accent-dark);
+        font-size: 16px;
+        font-weight: 700;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 25px;
+        line-height: 1.1;
+        letter-spacing: 0;
+        font-weight: 700;
+      }
+
+      .topbar p {
+        margin: 7px 0 0;
+        color: var(--soft-ink);
+        font-size: 14px;
+        line-height: 1.45;
+      }
+
+      .presence {
+        flex: 0 0 auto;
+        padding: 8px 13px;
+        border: 1px solid var(--line);
+        border-radius: 999px;
+        color: var(--accent-dark);
+        background: rgba(245, 234, 216, 0.72);
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .messages {
+        overflow-y: auto;
+        padding: 26px;
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        scroll-behavior: smooth;
+      }
+
+      .message {
+        display: grid;
+        gap: 6px;
+        justify-items: start;
+      }
+
+      .message.user {
+        justify-items: end;
+      }
+
+      .message-meta {
+        padding: 0 4px;
+        color: var(--soft-ink);
+        font-size: 12px;
+        line-height: 1.3;
+      }
+
+      .bubble {
+        max-width: min(70ch, 82%);
+        padding: 14px 17px;
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        background: #fffaf2;
+        color: var(--ink);
+        line-height: 1.72;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
+      .message.pei .bubble {
+        border-top-left-radius: 10px;
+        background: var(--pei);
+      }
+
+      .message.user .bubble {
+        border-top-right-radius: 10px;
+        background: var(--user);
+        border-color: #c7d3ca;
+      }
+
+      .message.error .bubble {
+        background: #f8e8e4;
+        border-color: #d8ada5;
+        color: var(--danger);
+      }
+
+      .composer {
+        display: grid;
+        grid-template-columns: 1fr 52px auto;
+        gap: 10px;
+        align-items: end;
+        padding: 18px;
+        border-top: 1px solid var(--line);
+        background: rgba(255, 253, 248, 0.9);
+      }
+
+      textarea {
+        width: 100%;
+        min-height: 52px;
+        max-height: 154px;
+        resize: none;
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        padding: 15px 17px;
+        outline: none;
+        background: #fffaf4;
+        color: var(--ink);
+        line-height: 1.45;
+        transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
+      }
+
+      textarea::placeholder {
+        color: #9a9185;
+      }
+
+      textarea:focus {
+        border-color: var(--line-strong);
+        background: #fffdf8;
+        box-shadow: 0 0 0 4px rgba(205, 189, 169, 0.26);
+      }
+
+      button {
+        border: 0;
+        cursor: pointer;
+        transition: transform 150ms ease, background 150ms ease, box-shadow 150ms ease;
+      }
+
+      button:hover {
+        transform: translateY(-1px);
+      }
+
+      button:disabled {
+        cursor: wait;
+        opacity: 0.58;
+        transform: none;
+      }
+
+      .icon-button,
+      .send-button {
+        height: 52px;
+        border-radius: 18px;
+        box-shadow: 0 10px 22px rgba(83, 70, 51, 0.12);
+      }
+
+      .icon-button {
+        width: 52px;
+        display: grid;
+        place-items: center;
+        background: #f1eadf;
+        color: var(--accent-dark);
+        border: 1px solid var(--line);
+      }
+
+      .icon-button svg {
+        width: 22px;
+        height: 22px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .icon-button.is-listening {
+        background: #e7d8c4;
+        box-shadow: 0 0 0 4px rgba(205, 189, 169, 0.34);
+      }
+
+      .send-button {
+        min-width: 86px;
+        padding: 0 20px;
+        background: var(--accent);
+        color: #fffdf8;
+        font-weight: 700;
+      }
+
+      .send-button:hover {
+        background: var(--accent-dark);
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      @media (max-width: 680px) {
+        .page {
+          padding: 0;
+        }
+
+        .chat {
+          width: 100%;
+          height: 100vh;
+          min-height: 100vh;
+          border: 0;
+          border-radius: 0;
+        }
+
+        .topbar {
+          padding: 18px;
+        }
+
+        .presence {
+          display: none;
+        }
+
+        .messages {
+          padding: 20px 16px;
+        }
+
+        .bubble {
+          max-width: 92%;
+        }
+
+        .composer {
+          grid-template-columns: 1fr 50px;
+        }
+
+        .send-button {
+          grid-column: 1 / -1;
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page" aria-label="pei 對話頁面">
+      <section class="chat" aria-label="與 pei 對話">
+        <header class="topbar">
+          <div class="identity">
+            <div class="avatar" aria-hidden="true">pei</div>
+            <div>
+              <h1>pei</h1>
+              <p>溫和陪伴，清楚回應</p>
+            </div>
+          </div>
+          <div class="presence" aria-label="目前狀態">可對話</div>
+        </header>
+
+        <div id="messages" class="messages" aria-live="polite"></div>
+
+        <form id="chat-form" class="composer" aria-label="輸入訊息">
+          <label class="sr-only" for="message-input">輸入訊息</label>
+          <textarea
+            id="message-input"
+            name="message"
+            rows="1"
+            placeholder="輸入想和 pei 說的話"
+            autocomplete="off"
+            required
+          ></textarea>
+
+          <button id="voice-button" class="icon-button" type="button" aria-label="語音輸入">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3Z"></path>
+              <path d="M19 11a7 7 0 0 1-14 0"></path>
+              <path d="M12 18v3"></path>
+              <path d="M8 21h8"></path>
+            </svg>
+          </button>
+
+          <button id="send-button" class="send-button" type="submit">送出</button>
+        </form>
+      </section>
+    </main>
+
+    <template id="message-template">
+      <article class="message">
+        <div class="message-meta"></div>
+        <div class="bubble"></div>
+      </article>
+    </template>
+
+    <script>
+      const GAS_ENDPOINT =
+        "https://script.google.com/macros/s/AKfycbzRQ-nujphfYN_XQli6brVzuX0evatXeTurVKNjZ1RDtYtmuw06zxw5IUOHWWMF4ORA3w/exec";
+
+      const SPREADSHEET_ID = "1a9ta5KQOMG_FvDcNuXsOUKBW_emBOKmlaIyQfMQScAo";
+      const MODEL = "gpt-5.4-mini";
+
+      const systemProfile =
+        "你是 pei，一個個性開朗、幽默、很會安慰人的聊天機器人。你熟悉使用者的生活脈絡，也是一位教育學科知識專家。請使用繁體中文，語氣正式、自然、溫暖，不輸出 Markdown 格式。";
+
+      const messagesEl = document.querySelector("#messages");
+      const form = document.querySelector("#chat-form");
+      const input = document.querySelector("#message-input");
+      const sendButton = document.querySelector("#send-button");
+      const voiceButton = document.querySelector("#voice-button");
+      const template = document.querySelector("#message-template");
+
+      const history = [];
+      let recognition = null;
+      let isListening = false;
+
+      function formatTime(date = new Date()) {
+        return new Intl.DateTimeFormat("zh-TW", {
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }).format(date);
+      }
+
+      function addMessage(role, text, time = new Date()) {
+        const node = template.content.firstElementChild.cloneNode(true);
+        node.classList.add(role);
+        node.querySelector(".message-meta").textContent =
+          `${role === "user" ? "你" : "pei"} · ${formatTime(time)}`;
+        node.querySelector(".bubble").textContent = text;
+        messagesEl.appendChild(node);
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+        return node;
+      }
+
+      function setBusy(isBusy) {
+        sendButton.disabled = isBusy;
+        input.disabled = isBusy;
+        sendButton.textContent = isBusy ? "回覆中" : "送出";
+      }
+
+      function normalizeReply(data) {
+        if (typeof data === "string") return data;
+        if (!data || typeof data !== "object") return "";
+
+        return (
+          data.reply ||
+          data.answer ||
+          data.content ||
+          data.text ||
+          data.message ||
+          data.output ||
+          data.response ||
+          data?.choices?.[0]?.message?.content ||
+          ""
+        );
+      }
+
       function buildPayload(message, sentAt) {
         return {
           botName: "pei",
